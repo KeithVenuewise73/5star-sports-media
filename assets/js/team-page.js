@@ -36,10 +36,12 @@
   var acts = el('div', 'tp-actions');
   var dl = el('a', 'tp-dl-big', 'Download'); dl.setAttribute('data-testid', 'viewer-download'); dl.rel = 'noopener';
   var large = el('a', 'tp-dl-big', 'Download large'); large.setAttribute('data-testid', 'viewer-download-large'); large.rel = 'noopener'; large.hidden = true; large.title = 'A bigger copy (3,600 pixels), good for printing';
+  /* The shop link shows only when the shop is open for this very photo (asked of the service, never assumed). */
+  var shopLink = el('a', 'tp-dl-big', 'Buy or make a gift'); shopLink.setAttribute('data-testid', 'viewer-shop'); shopLink.rel = 'noopener'; shopLink.hidden = true; shopLink.title = 'Printed items and a high-quality download';
   var share = el('button', 'tp-dl-big', 'Share'); share.type = 'button'; share.hidden = true; share.setAttribute('data-testid', 'viewer-share');
   var copy = el('button', 'tp-dl-big', 'Copy link'); copy.type = 'button'; copy.setAttribute('data-testid', 'viewer-copy');
   var note = el('div', 'tp-note'); note.setAttribute('role', 'status'); note.setAttribute('data-testid', 'viewer-note');
-  acts.appendChild(dl); acts.appendChild(large); acts.appendChild(share); acts.appendChild(copy);
+  acts.appendChild(dl); acts.appendChild(large); acts.appendChild(shopLink); acts.appendChild(share); acts.appendChild(copy);
   var prev = el('button', 'tp-nav tp-prev', '‹'); prev.type = 'button'; prev.setAttribute('aria-label', 'Previous photo');
   var next = el('button', 'tp-nav tp-next', '›'); next.type = 'button'; next.setAttribute('aria-label', 'Next photo');
   box.appendChild(close); box.appendChild(prev); box.appendChild(big); box.appendChild(vid); box.appendChild(next); box.appendChild(cap); box.appendChild(note); box.appendChild(acts);
@@ -97,6 +99,14 @@
     /* The large copy is offered only when the owner has it switched on and this photo has one. */
     large.hidden = !p.large;
     if (p.large) { large.href = CFG.serviceUrl + '/site/large?photo=' + encodeURIComponent(p.id) + '&name=' + encodeURIComponent(p.saveName); large.setAttribute('download', p.saveName); }
+    /* The shop link: hidden until the service says the shop is open for this photo (clips are never sold). */
+    shopLink.hidden = true;
+    if (!p.video && p.id) {
+      var shopFor = p.id;
+      fetch(CFG.serviceUrl + '/site/shop?photo=' + encodeURIComponent(p.id)).then(function (r) { return r.json(); }).then(function (j) {
+        if (all[at] && all[at].id === shopFor && j && j.open) { shopLink.href = 'shop.html?photo=' + encodeURIComponent(shopFor) + '&img=' + encodeURIComponent(p.web_url) + '&name=' + encodeURIComponent(p.saveName); shopLink.hidden = false; }
+      }).catch(function () { /* no shop link: the photo works exactly as before */ });
+    }
     /* the address bar now names this photo, so it can be copied from there too */
     try { history.replaceState(null, '', photoLink(p).replace(location.origin, '')); } catch (e) {}
     /* a clip shows the player; a photo shows the picture */

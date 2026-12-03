@@ -14,7 +14,7 @@
   var FETCH_LIMIT = 200, ID_CHUNK = 500;
   var S = { client: null, session: null, me: null, view: 'folders', folders: [], teams: [], folder: null,
             filter: 'waiting', kind: 'all', offset: 0, photos: [], total: 0, pages: [], picked: {}, error: '', busy: false, renaming: false, sent: false,
-            large: null, seen: {}, social: { loaded: false, enabled: false, accounts: [] }, compose: null, posts: [] };
+            large: null, shop: null, shopNote: '', seen: {}, social: { loaded: false, enabled: false, accounts: [] }, compose: null, posts: [] };
 
   /* ---- tiny helpers ---- */
   function h(tag, attrs) {
@@ -77,6 +77,8 @@
   function loadFolders() { return api('/owner/folders').then(function (j) { S.folders = j.folders; }); }
   function loadTeams() { return api('/owner/teams').then(function (j) { S.teams = j.teams; }); }
   function loadLarge() { return api('/owner/large').then(function (j) { S.large = j; }, function () { S.large = null; }); }
+  /* The shop: master switch, products, and what is connected. Failing to load is not an error screen: the card says why. */
+  function loadShop() { return api('/owner/shop').then(function (j) { S.shop = j; S.shopNote = ''; }, function (e) { S.shop = null; S.shopNote = e && e.message ? e.message : 'The shop could not be loaded.'; }); }
   function loadPages() { return api('/owner/pages').then(function (j) { S.pages = j.pages; }); }
   /* A folder with both clips and photos gets a Videos tab and a Photos tab (videos first). Counts come from the
      service; a folder with only one kind looks and works exactly as before. */
@@ -111,7 +113,7 @@
     /* In a folder, the folder's counts come first: whether it has Videos and Photos tabs decides what is asked for. */
     var jobs = [S.view === 'folder' ? loadFolders().then(loadPhotos) : loadFolders(), loadTeams()];
     if (S.view === 'pages') jobs.push(loadPages());
-    if (S.view === 'teams') jobs.push(loadLarge());
+    if (S.view === 'teams') { jobs.push(loadLarge()); jobs.push(loadShop()); }
     if (!S.social.loaded) jobs.push(loadSocial());
     if (S.view === 'posts') jobs.push(loadPosts());
     return Promise.all(jobs).then(function () { S.error = ''; render(); }, fail);
@@ -399,6 +401,8 @@
       h('div', { class: 'pr-row' },
         S.social.accounts.length ? h('button', { class: 'pr-btn gold', disabled: busyNow(), 'data-testid': 'open-compose', onclick: function () { if (!need()) return; if (pickedIds().some(function (id) { return S.seen[id] && S.seen[id].video; })) { toast('Short clips can\'t be posted to Instagram or Facebook yet. Untick the clips and choose photos.'); return; } openCompose(f); } }, 'Post ticked to social') : null,
         h('button', { class: 'pr-btn gold', disabled: busyNow(), onclick: function () { if (need()) act('/owner/decide', { ids: pickedIds(), status: 'approved' }, function (j) { return 'Approved ' + plural(j.changed, 'photo') + '.'; }); } }, 'Approve ticked (' + n + ')'),
+        S.shop ? h('button', { class: 'pr-btn', disabled: busyNow(), 'data-testid': 'sale-on', title: 'Offer the ticked approved photos in the shop', onclick: function () { if (need()) act('/owner/for-sale', { ids: pickedIds(), on: true }, function (j) { return j.changed ? plural(j.changed, 'photo') + ' put on sale.' : 'Nothing changed: only approved photos on a public page can go on sale.'; }); } }, 'Put ticked on sale') : null,
+        S.shop ? h('button', { class: 'pr-btn', disabled: busyNow(), 'data-testid': 'sale-off', onclick: function () { if (need()) act('/owner/for-sale', { ids: pickedIds(), on: false }, function (j) { return j.changed ? plural(j.changed, 'photo') + ' taken off sale.' : 'None of those were on sale.'; }); } }, 'Take ticked off sale') : null,
         reason,
         h('button', { class: 'pr-btn bad', disabled: busyNow(), onclick: function () { if (need()) act('/owner/decide', { ids: pickedIds(), status: 'rejected', reason: reason.value }, function (j) { return 'Rejected ' + plural(j.changed, 'photo') + '. Kept, never published.'; }); } }, 'Reject ticked'),
         h('button', { class: 'pr-btn', disabled: busyNow(), onclick: function () { if (need()) act('/owner/decide', { ids: pickedIds(), status: 'waiting' }, 'Back to waiting.'); } }, 'Back to waiting'),
@@ -441,7 +445,40 @@
         h('select', { class: 'pr-sel', id: 'vis-' + t.id, onchange: function (ev) { act('/owner/team-visibility', { team: t.id, visibility: ev.target.value }, 'Saved.'); } },
           h('option', { value: 'public', selected: t.visibility === 'public' }, 'Public: anyone'), h('option', { value: 'private', selected: t.visibility === 'private' }, 'Private: team password'))));
     });
-    return h('div', null, h('h1', { class: 'pr-h', style: 'font-size:1.6rem;margin-bottom:.75rem' }, 'Teams'), largeCard, create, list);
+
+    /* The shop: one switch for the whole shop, the products with their prices, and plain words about what is connected. */
+    var sh = S.shop;
+    function money(c) { return '$' + (c / 100).toFixed(2); }
+    var shopCard;
+    if (!sh) {
+      shopCard = h('div', { class: 'pr-card', style: 'margin-bottom:1rem', 'data-testid': 'shop-card' }, h('b', null, 'Photo shop'),
+        h('div', { class: 'pr-muted', 'data-testid': 'shop-status' }, 'The shop is not available yet. ' + (S.shopNote || '')));
+    } else {
+      var cn = sh.connected || {};
+      shopCard = h('div', { class: 'pr-card', style: 'margin-bottom:1rem', 'data-testid': 'shop-card' },
+        h('div', { class: 'pr-row' },
+          h('div', { class: 'pr-grow' }, h('b', null, 'Photo shop (paid downloads and printed items)'),
+            h('div', { class: 'pr-muted', 'data-testid': 'shop-status' }, (sh.enabled ? 'ON' : 'OFF') + ': ' + plural(sh.for_sale, 'photo') + ' on sale of ' + sh.public_photos.toLocaleString('en-US') + ' public photos.'),
+            h('div', { class: 'pr-muted', 'data-testid': 'shop-connected' }, 'Payments: ' + (cn.payments ? 'connected.' : 'NOT connected, so nobody can buy yet.') + ' Printing: ' + (cn.print ? 'connected (orders arrive as drafts for you to confirm).' : 'NOT connected, so printed items cannot be offered yet.'))),
+          h('button', { class: 'pr-btn ' + (sh.enabled ? 'bad' : 'gold'), disabled: busyNow(), 'data-testid': 'shop-switch', onclick: function () { act('/owner/shop-enabled', { enabled: !sh.enabled }, sh.enabled ? 'The shop is OFF.' : 'The shop is ON.'); } }, sh.enabled ? 'Turn shop off' : 'Turn shop on')),
+        h('div', { class: 'pr-muted', style: 'margin-top:.5rem' }, 'A photo is only sold if you tick it and press "Put ticked on sale" in its folder. A product shows to buyers only when it is switched on here.'),
+        sh.products.map(function (p) {
+          var price = h('input', { type: 'number', min: '1', max: '1000', step: '0.01', value: (p.price_cents / 100).toFixed(2), class: 'pr-in', 'aria-label': p.title + ' price in dollars', 'data-testid': 'product-price-' + p.key, style: 'width:6rem' });
+          var code = p.kind === 'printed' ? h('input', { type: 'text', value: /^[0-9]+$/.test(p.partner_sku || '') ? p.partner_sku : '', placeholder: 'print code', class: 'pr-in', 'aria-label': p.title + ' print code', 'data-testid': 'product-code-' + p.key, style: 'width:7rem' }) : null;
+          var on = h('input', { type: 'checkbox', checked: p.active, 'aria-label': p.title + ' on sale', 'data-testid': 'product-active-' + p.key });
+          return h('div', { class: 'pr-row', style: 'margin-top:.5rem', 'data-testid': 'product-' + p.key },
+            h('div', { class: 'pr-grow' }, h('b', null, p.title), h('span', { class: 'pr-muted' }, ' ' + (p.kind === 'digital' ? 'download' : 'printed') + ' · now ' + money(p.price_cents))),
+            h('label', { class: 'pr-muted' }, '$ ', price), code, h('label', { class: 'pr-muted' }, on, ' offered'),
+            h('button', { class: 'pr-btn', disabled: busyNow(), 'data-testid': 'product-save-' + p.key, onclick: function () {
+              var cents = Math.round(parseFloat(price.value) * 100);
+              if (!(cents >= 100 && cents <= 100000)) { toast('A price is between $1 and $1,000.'); return; }
+              var body = { key: p.key, price_cents: cents, active: on.checked };
+              if (code && code.value.trim()) body.partner_sku = code.value.trim();
+              act('/owner/product', body, p.title + ' saved.');
+            } }, 'Save'));
+        }));
+    }
+    return h('div', null, h('h1', { class: 'pr-h', style: 'font-size:1.6rem;margin-bottom:.75rem' }, 'Teams'), largeCard, shopCard, create, list);
   }
 
   /* ---- Post to Instagram and Facebook ---- */
